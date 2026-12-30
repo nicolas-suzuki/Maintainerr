@@ -1415,6 +1415,15 @@ export class RuleConstants {
           mediaType: MediaType.BOTH,
           type: RuleType.NUMBER,
         },
+        {
+          id: 14,
+          name: 'sw_allEpisodesSeenByWithUser',
+          humanName:
+            '[list] Users that watched every episode (views by the selected user count for everyone)',
+          mediaType: MediaType.SHOW,
+          type: RuleType.TEXT_LIST, // return usernames []
+          showType: ['show', 'season'],
+        },
       ],
     },
     {

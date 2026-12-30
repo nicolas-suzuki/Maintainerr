@@ -75,7 +75,12 @@ export class TautulliGetterService {
       const tautulliWatchedPercentOverride =
         collection.tautulliWatchedPercentOverride;
 
-      if (isPerUserProperty(prop.name)) {
+      // The shared-views list reads the rule's user too, but is evaluated with
+      // `sw_allEpisodesSeenBy` below.
+      if (
+        isPerUserProperty(prop.name) &&
+        prop.name !== 'sw_allEpisodesSeenByWithUser'
+      ) {
         return await this.getUserStat(
           prop.name,
           metadata,
@@ -113,7 +118,18 @@ export class TautulliGetterService {
             return [];
           }
         }
-        case 'sw_allEpisodesSeenBy': {
+        case 'sw_allEpisodesSeenBy':
+        case 'sw_allEpisodesSeenByWithUser': {
+          // An episode this user watched counts as watched by everyone.
+          let sharedUserId: number | undefined;
+          if (prop.name === 'sw_allEpisodesSeenByWithUser') {
+            const sharedUser = await this.getRuleUser(prop.name, currentRule);
+            if (!sharedUser) {
+              return undefined;
+            }
+            sharedUserId = sharedUser.plexId;
+          }
+
           const users = await this.tautulliApi.getUsers();
           let seasons: TautulliMetadata[];
 
@@ -126,10 +142,13 @@ export class TautulliGetterService {
           }
 
           const allViewers = users.slice();
+          let episodeCount = 0;
           for (const season of seasons) {
             const episodes = await this.tautulliApi.getChildrenMetadata(
               season.rating_key,
             );
+
+            episodeCount += episodes.length;
 
             for (const episode of episodes) {
               const viewers = await this.tautulliApi.getHistory({
@@ -155,13 +174,20 @@ export class TautulliGetterService {
                           ? viewEl.percent_complete >=
                             tautulliWatchedPercentOverride
                           : viewEl.watched_status == 1) &&
-                        el.user_id === viewEl.user_id,
+                        (el.user_id === viewEl.user_id ||
+                          viewEl.user_id === sharedUserId),
                     )
                   ) {
                     allViewers.splice(arrLength - idx, 1);
                   }
                 });
             }
+          }
+
+          // With no episode to check nobody was ruled out, which must not read
+          // as "everyone watched it" here.
+          if (sharedUserId !== undefined && episodeCount === 0) {
+            return [];
           }
 
           if (allViewers.length > 0) {
@@ -274,10 +300,6 @@ export class TautulliGetterService {
    * count watched plays only, honouring the collection's watched-percent
    * override like the whole-item properties; watch time counts every play,
    * since an abandoned one still ran for its minutes.
-   *
-   * Resolves the username through the plex.tv-corrected list the rule editor
-   * offers, and answers `undefined` when it cannot: zero would read as "this
-   * user watched nothing" after a rename or a plex.tv outage.
    */
   private async getUserStat(
     propName: string,
@@ -285,20 +307,8 @@ export class TautulliGetterService {
     currentRule: RuleDto | undefined,
     tautulliWatchedPercentOverride: number | null,
   ): Promise<number | Date | null | undefined> {
-    const username = currentRule?.username;
-    if (!username) {
-      this.logger.warn(
-        `Tautulli-Getter - Skipping '${propName}': the rule has no user selected.`,
-      );
-      return undefined;
-    }
-
-    const plexUsers = await this.plexApi.getCorrectedUsers();
-    const plexUser = plexUsers.find((user) => user.username === username);
+    const plexUser = await this.getRuleUser(propName, currentRule);
     if (!plexUser) {
-      this.logger.warn(
-        `Tautulli-Getter - Skipping '${propName}': Plex has no user named '${username}'.`,
-      );
       return undefined;
     }
 
@@ -325,6 +335,36 @@ export class TautulliGetterService {
       0,
     );
     return lastStopped > 0 ? new Date(lastStopped * 1000) : null;
+  }
+
+  /**
+   * Resolves the rule's username through the plex.tv-corrected list the rule
+   * editor offers, and answers `undefined` when it cannot: going on without the
+   * user would read as "they watched nothing" after a rename or a plex.tv
+   * outage.
+   */
+  private async getRuleUser(
+    propName: string,
+    currentRule: RuleDto | undefined,
+  ) {
+    const username = currentRule?.username;
+    if (!username) {
+      this.logger.warn(
+        `Tautulli-Getter - Skipping '${propName}': the rule has no user selected.`,
+      );
+      return undefined;
+    }
+
+    const plexUsers = await this.plexApi.getCorrectedUsers();
+    const plexUser = plexUsers.find((user) => user.username === username);
+    if (!plexUser) {
+      this.logger.warn(
+        `Tautulli-Getter - Skipping '${propName}': Plex has no user named '${username}'.`,
+      );
+      return undefined;
+    }
+
+    return plexUser;
   }
 
   private async getHistoryForMetadata(metadata: TautulliMetadata) {

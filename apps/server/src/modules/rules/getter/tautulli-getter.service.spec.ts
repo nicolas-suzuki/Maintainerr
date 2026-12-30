@@ -8,6 +8,7 @@ import {
 import { PlexApiService } from '../../api/plex-api/plex-api.service';
 import { TautulliApiService } from '../../api/tautulli-api/tautulli-api.service';
 import { Collection } from '../../collections/entities/collection.entities';
+import { RuleDto } from '../dtos/rule.dto';
 import { RuleGroupDto } from '../dtos/ruleGroup.dto';
 import { TautulliGetterService } from './tautulli-getter.service';
 
@@ -346,6 +347,68 @@ describe('TautulliGetterService', () => {
           ruleDto,
         ),
       ).resolves.toBeUndefined();
+    });
+  });
+
+  describe('sw_allEpisodesSeenByWithUser', () => {
+    const users = [
+      { plexId: 1, username: 'alice' },
+      { plexId: 2, username: 'bob' },
+      { plexId: 3, username: 'shared' },
+    ];
+
+    // One season; each entry lists the user ids that watched that episode.
+    const get = (episodes: number[][], username = 'shared') => {
+      const service = new TautulliGetterService(
+        {
+          getMetadata: jest
+            .fn()
+            .mockResolvedValue({ media_type: 'season', rating_key: '1' }),
+          getUsers: jest
+            .fn()
+            .mockResolvedValue(users.map((u) => ({ user_id: u.plexId }))),
+          getChildrenMetadata: jest
+            .fn()
+            .mockResolvedValue(
+              episodes.map((_, index) => ({ rating_key: `${index}` })),
+            ),
+          getHistory: jest.fn(({ rating_key }) =>
+            Promise.resolve(
+              episodes[Number(rating_key)].map((user_id) => ({
+                user_id,
+                watched_status: 1,
+              })),
+            ),
+          ),
+        } as unknown as TautulliApiService,
+        {
+          getCorrectedUsers: jest.fn().mockResolvedValue(users),
+        } as unknown as PlexApiService,
+        {
+          findOne: jest
+            .fn()
+            .mockResolvedValue(
+              createCollection({ tautulliWatchedPercentOverride: null }),
+            ),
+        } as unknown as Repository<Collection>,
+        createMockLogger(),
+      );
+
+      return service.get(14, showItem, 'season', ruleGroup, {
+        username,
+      } as RuleDto);
+    };
+
+    it("counts the shared user's views for everyone", async () => {
+      await expect(get([[1, 2], [3], [1]])).resolves.toEqual(['alice']);
+    });
+
+    it('gives no answer for a user Plex does not know', async () => {
+      await expect(get([[1]], 'renamed')).resolves.toBeUndefined();
+    });
+
+    it('lists nobody for a season without episodes', async () => {
+      await expect(get([])).resolves.toEqual([]);
     });
   });
 

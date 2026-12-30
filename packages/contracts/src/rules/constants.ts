@@ -98,6 +98,8 @@ export const PER_USER_PROPERTIES = [
   'viewCountByUser',
   'watchTimeByUser',
   'lastViewedAtByUser',
+  // Tautulli only: a list of users, counting the named user's views for all.
+  'sw_allEpisodesSeenByWithUser',
 ] as const
 
 export type PerUserProperty = (typeof PER_USER_PROPERTIES)[number]
